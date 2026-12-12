@@ -1,0 +1,3 @@
+﻿Pre-authentication repair snapshot.
+Source archive excludes local .env and login.cookies.
+Database dump uses a consistent transaction and includes routines, triggers, and events.

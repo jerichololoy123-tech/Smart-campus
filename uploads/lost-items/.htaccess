@@ -1,0 +1,2 @@
+# Access is denied by the parent uploads/.htaccess rule; serve images through the authorized application endpoint.
+Options -Indexes

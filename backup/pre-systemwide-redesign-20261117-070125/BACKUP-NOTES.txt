@@ -1,0 +1,4 @@
+﻿Project source archive contains the pre-systemwide-redesign files.
+Local .env and login.cookies are excluded from the source archive.
+Database snapshot: smart_campus.sql, captured before the claim withdrawal migration.
+Database dump includes routines, triggers, and events.

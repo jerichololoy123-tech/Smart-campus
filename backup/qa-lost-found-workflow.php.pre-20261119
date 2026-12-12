@@ -1,0 +1,101 @@
+<?php
+/** Disposable-clone end-to-end test. Refuses every database except smart_campus_workflow_test4_20261117. */
+if (($argv[1] ?? '') === 'dispatch') {
+    $job = json_decode(base64_decode((string)($argv[2] ?? ''), true) ?: '', true);
+    if (!is_array($job)) { fwrite(STDERR, "invalid dispatch job\n"); exit(2); }
+    $_GET['portal'] = $job['portal'];
+    $_SERVER['SCRIPT_NAME'] = '/smart-campus/' . $job['route'];
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    require __DIR__ . '/../includes/bootstrap.php';
+    $_SESSION['authenticated'] = true;
+    $_SESSION['user_id'] = (int)$job['user_id'];
+    $_SESSION['portal'] = $job['portal'];
+    if ($job['portal'] === 'student') $_SESSION['student_email_verified_user_id'] = (int)$job['user_id'];
+    $_POST = $job['payload']; $_POST['csrf_token'] = csrf_token();
+    ob_start();
+    register_shutdown_function(static function (): void {
+        $body = ob_get_clean();
+        echo $body . "\n__HTTP_STATUS__" . http_response_code();
+    });
+    require APP_ROOT . '/' . $job['route'];
+    exit(0);
+}
+ob_start(); require __DIR__ . '/../includes/bootstrap.php'; ob_end_clean();
+$expectedDb = 'smart_campus_workflow_test4_20261117';
+if ($pdo->query('SELECT DATABASE()')->fetchColumn() !== $expectedDb || APP_ENV !== 'local') {
+    fwrite(STDERR, "Refusing to run outside the named local disposable database.\n"); exit(2);
+}
+function check(bool $ok, string $name): void { echo ($ok ? 'PASS ' : 'FAIL ') . $name . PHP_EOL; if (!$ok) throw new RuntimeException($name); }
+function callApi(string $route, string $portal, int $userId, array $payload, ?int $expectedStatus = 200): array {
+    $job = base64_encode(json_encode(compact('route','portal','userId','payload'), JSON_THROW_ON_ERROR));
+    $job = base64_encode(json_encode(['route'=>$route,'portal'=>$portal,'user_id'=>$userId,'payload'=>$payload], JSON_THROW_ON_ERROR));
+    $command = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' dispatch ' . escapeshellarg($job);
+    $proc = proc_open($command, [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']], $pipes, dirname(__DIR__));
+    fclose($pipes[0]); $out=stream_get_contents($pipes[1]); $err=stream_get_contents($pipes[2]); fclose($pipes[1]); fclose($pipes[2]); $code=proc_close($proc);
+    $json=json_decode($out,true);
+    if (!is_array($json) || http_response_code() === false) { /* Response code is process-local; JSON is authoritative below. */ }
+    if (!preg_match('/\n__HTTP_STATUS__(\d+)\s*$/', $out, $statusMatch)) throw new RuntimeException('API response omitted its HTTP status.');
+    $actualStatus=(int)$statusMatch[1]; $out=preg_replace('/\n__HTTP_STATUS__\d+\s*$/','',$out);
+    $json=json_decode($out,true);
+    if ($err !== '') error_log(trim($err));
+    if (!is_array($json)) throw new RuntimeException('API returned non-JSON: ' . trim($out));
+    if ($actualStatus !== $expectedStatus) throw new RuntimeException($route . ': expected HTTP ' . $expectedStatus . ', got ' . $actualStatus . ' (' . ($json['error'] ?? 'no error') . ')');
+    return $json;
+}
+function roleId(PDO $pdo, string $role): int { $s=$pdo->prepare('SELECT role_id FROM roles WHERE role_name=?');$s->execute([$role]);return (int)$s->fetchColumn(); }
+function createAccount(PDO $pdo, string $role, string $suffix): int {
+    $n=bin2hex(random_bytes(3)); $username='qa_workflow_'.$suffix.'_'.$n; $email=$username.'@example.invalid';
+    $s=$pdo->prepare("INSERT INTO users(username,display_name,email,password_hash,role_id,status,email_verified_at,password_changed_at) VALUES(?,?,?,?,?,'ACTIVE',NOW(),NOW())");
+    $s->execute([$username,ucfirst($suffix).' QA',$email,password_hash(bin2hex(random_bytes(20)),PASSWORD_DEFAULT),roleId($pdo,$role)]);
+    return (int)$pdo->lastInsertId();
+}
+$studentId=createAccount($pdo,'student','claimant'); $finderId=createAccount($pdo,'student','finder'); $officeA=createAccount($pdo,'office_a','officea'); $officeB=createAccount($pdo,'staff','officeb');
+$pdo->prepare("INSERT INTO students(user_id,student_number,first_name,last_name,status) VALUES(?,?,?,?,'ENROLLED')")->execute([$studentId,'QA-'.strtoupper(bin2hex(random_bytes(4))),'Test','Claimant']);
+$studentNumberStmt=$pdo->prepare('SELECT student_number FROM students WHERE user_id=?');
+$studentNumberStmt->execute([$studentId]); $studentNumber=(string)$studentNumberStmt->fetchColumn();
+$pdo->prepare("INSERT INTO students(user_id,student_number,first_name,last_name,status) VALUES(?,?,?,?,'ENROLLED')")->execute([$finderId,'QA-'.strtoupper(bin2hex(random_bytes(4))),'Test','Finder']);
+$claimantStudentId=(int)$pdo->query('SELECT student_id FROM students WHERE user_id='.(int)$studentId)->fetchColumn();
+$pdo->prepare("INSERT INTO campus_ids(student_id,id_number,issue_date,expiry_date,status) VALUES(?,?,CURDATE(),DATE_ADD(CURDATE(),INTERVAL 1 YEAR),'ACTIVE')")->execute([$claimantStudentId,'QA-ID-'.strtoupper(bin2hex(random_bytes(4)))]);
+$category=(int)$pdo->query('SELECT category_id FROM categories WHERE is_active=1 ORDER BY category_id LIMIT 1')->fetchColumn();
+$location=(int)$pdo->query('SELECT location_id FROM locations WHERE is_active=1 ORDER BY location_id LIMIT 1')->fetchColumn();
+if (!$category || !$location) throw new RuntimeException('Clone lacks active reference data.');
+$now=date('Y-m-d\TH:i');
+$lost=callApi('api/lost/create.php','student',$studentId,['category_id'=>$category,'name'=>'QA black wallet','description'=>'Black wallet with stitched star inside.','lost_at'=>$now,'location_id'=>$location]);
+check(!empty($lost['ok']),'Student creates lost report through API');
+$lostDuplicate=callApi('api/lost/create.php','student',$studentId,['category_id'=>$category,'name'=>'QA black wallet','description'=>'Black wallet with stitched star inside.','lost_at'=>$now,'location_id'=>$location],409);
+check(empty($lostDuplicate['ok']),'Duplicate lost report submission is blocked');
+$found=callApi('api/found/create.php','student',$finderId,['category_id'=>$category,'name'=>'QA black wallet','description'=>'Black wallet with stitched star inside.','found_at'=>$now,'location_id'=>$location,'unique_marks'=>'QA hidden star stitching']);
+check(!empty($found['ok']),'Student creates found report through API');
+$foundDuplicate=callApi('api/found/create.php','student',$finderId,['category_id'=>$category,'name'=>'QA black wallet','description'=>'Black wallet with stitched star inside.','found_at'=>$now,'location_id'=>$location],409);
+check(empty($foundDuplicate['ok']),'Duplicate found report submission is blocked');
+$itemStmt=$pdo->prepare('SELECT i.item_id,fr.found_report_id FROM items i JOIN found_reports fr ON fr.item_id=i.item_id WHERE i.reference_code=?');$itemStmt->execute([$found['reference']]);$item=$itemStmt->fetch();
+$receipt=callApi('api/items/custody.php','office_a',$officeA,['action'=>'receive','item_id'=>(int)$item['item_id'],'storage_place'=>'QA locked cabinet']);
+check(!empty($receipt['ok']),'Office A records physical receipt');
+$doubleReceipt=callApi('api/items/custody.php','office_a',$officeA,['action'=>'receive','item_id'=>(int)$item['item_id']],409);
+check(empty($doubleReceipt['ok']),'Duplicate receipt is blocked');
+$notice=$pdo->prepare("SELECT COUNT(*) FROM notifications WHERE recipient_user_id=? AND type='FOUND_ITEM_RECEIVED'");$notice->execute([$finderId]);check((int)$notice->fetchColumn()===1,'Finder receives receipt notification exactly once');
+callApi('api/items/custody.php','office_a',$officeA,['action'=>'status','item_id'=>(int)$item['item_id'],'status'=>'UNDER_REVIEW']);
+callApi('api/items/custody.php','office_a',$officeA,['action'=>'publish','item_id'=>(int)$item['item_id']]);
+$claim=callApi('api/claims/create.php','student',$studentId,['found_report_id'=>(int)$item['found_report_id'],'evidence_notes'=>'I can identify the hidden stitched star and describe the wallet contents.','claim_declaration'=>'1']);
+check(!empty($claim['ok']),'Student submits ownership claim');
+$invalidClaim=callApi('api/claims/create.php','student',$finderId,['found_report_id'=>(int)$item['found_report_id'],'evidence_notes'=>'no','claim_declaration'=>'1'],422);
+check(empty($invalidClaim['ok']),'Insufficient ownership evidence is rejected');
+callApi('api/claims/review.php','office_a',$officeA,['claim_id'=>(int)$claim['claim_id'],'decision'=>'START_REVIEW','reason'=>'Reviewing the ownership details.']);
+callApi('api/claims/review.php','office_a',$officeA,['claim_id'=>(int)$claim['claim_id'],'decision'=>'APPROVED','reason'=>'The private identifying detail matches.']);
+$again=callApi('api/claims/review.php','office_a',$officeA,['claim_id'=>(int)$claim['claim_id'],'decision'=>'APPROVED','reason'=>'Repeated approval check.'],409);check(empty($again['ok']),'Duplicate approval is rejected');
+$task=$pdo->prepare('SELECT task_id FROM handover_tasks WHERE claim_id=?');$task->execute([(int)$claim['claim_id']]);$taskId=(int)$task->fetchColumn();$count=$pdo->prepare('SELECT COUNT(*) FROM handover_tasks WHERE claim_id=?');$count->execute([(int)$claim['claim_id']]);check((int)$count->fetchColumn()===1,'Approval creates exactly one handover task');
+$premature=callApi('api/releases/create.php','office_b',$officeB,['claim_id'=>(int)$claim['claim_id'],'student_acknowledged'=>'1'],409);check(empty($premature['ok']),'Release is blocked before appointment and verification');
+$when=date('Y-m-d\TH:i',time()+3600);
+callApi('api/handover/appointment.php','office_b',$officeB,['claim_id'=>(int)$claim['claim_id'],'action'=>'SCHEDULE','scheduled_at'=>$when,'notes'=>'QA appointment']);
+callApi('api/students/verify.php','office_b',$officeB,['claim_id'=>(int)$claim['claim_id'],'student_number'=>$studentNumber,'result'=>'VERIFIED','reason'=>'In-person ID checks passed.','physical_id_present'=>'1','name_matches'=>'1','student_id_matches'=>'1','claimant_matches'=>'1']);
+callApi('api/items/verify-release.php','office_b',$officeB,['claim_id'=>(int)$claim['claim_id'],'result'=>'VERIFIED','reason'=>'','item_present'=>'1','description_matches'=>'1','appearance_matches'=>'1','identifying_marks_match'=>'1','ready_for_release'=>'1']);
+$release=callApi('api/releases/create.php','office_b',$officeB,['claim_id'=>(int)$claim['claim_id'],'student_acknowledged'=>'1','physical_handover_confirmed'=>'1','remarks'=>'QA handover complete']);
+check(!empty($release['ok']),'Office B completes verified handover');
+$dupRelease=callApi('api/releases/create.php','office_b',$officeB,['claim_id'=>(int)$claim['claim_id'],'student_acknowledged'=>'1','physical_handover_confirmed'=>'1'],409);check(empty($dupRelease['ok']),'Duplicate release is blocked');
+$state=$pdo->prepare("SELECT c.status,i.status AS item_status,ht.status AS task_status,rt.release_id,cu.status AS custody_status FROM claims c JOIN found_reports fr ON fr.found_report_id=c.found_report_id JOIN items i ON i.item_id=fr.item_id JOIN handover_tasks ht ON ht.claim_id=c.claim_id JOIN release_transactions rt ON rt.claim_id=c.claim_id JOIN custody_records cu ON cu.item_id=i.item_id WHERE c.claim_id=?");$state->execute([(int)$claim['claim_id']]);$final=$state->fetch();
+check($final && $final['status']==='COMPLETED' && $final['item_status']==='RELEASED' && $final['task_status']==='COMPLETED' && $final['custody_status']==='RELEASED','Claim, inventory, custody and handover finish consistently');
+$denied=callApi('api/claims/review.php','office_b',$officeB,['claim_id'=>(int)$claim['claim_id'],'decision'=>'APPROVED','reason'=>'Permission check attempt.'],403);check(empty($denied['ok']),'Office B cannot approve ownership claims');
+echo "SUMMARY lost_report={$lost['reference']} found_report={$found['reference']} claim={$claim['claim_id']} task={$taskId} release={$release['release_id']}\n";
+
+
+

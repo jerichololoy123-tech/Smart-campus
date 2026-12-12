@@ -1,0 +1,6 @@
+# Never execute anything inside the uploads folder.
+php_flag engine off
+<FilesMatch "\.(php|phtml|php3|php5|phar|cgi|pl|py|sh)$">
+  Require all denied
+</FilesMatch>
+Options -Indexes

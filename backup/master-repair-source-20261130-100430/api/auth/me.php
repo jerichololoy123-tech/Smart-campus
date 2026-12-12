@@ -1,0 +1,15 @@
+<?php
+/** GET /api/auth/me.php — the signed-in user, from the session only. */
+require_once __DIR__ . '/../../includes/bootstrap.php';
+require_once __DIR__ . '/../../middleware/auth.php';
+$u = current_user();
+json_response(['ok' => true, 'user' => [
+    'user_id'        => (int)$u['user_id'],
+    'name'           => display_name($u),
+    'email'          => $u['email'],
+    'role'           => $u['role_name'],
+    'student_number' => $u['student_number'],
+    'program'        => $u['program'],
+    'year_level'     => $u['year_level'],
+    'unread'         => unread_notification_count((int)$u['user_id'], (string)$u['role_name']),
+]]);

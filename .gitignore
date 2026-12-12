@@ -1,0 +1,129 @@
+﻿.env
+.env.*
+!.env.example
+!.env.production.example
+*.log
+*.tmp
+*.bak
+*.dump
+*.sql
+*.zip
+/backup/
+/recovery-backup-*/
+/runtime/
+ibdata1
+ib_logfile*
+ib_buffer_pool
+login.cookies
+node_modules/
+.vscode/
+.idea/
+
+# Private uploads
+/uploads/profiles/*
+/uploads/lost-items/*
+/uploads/found-items/*
+/uploads/messages/*
+/uploads/items/*
+/uploads/identifications/*
+
+# Keep access-protection files and item placeholders
+!/uploads/profiles/.htaccess
+!/uploads/lost-items/.htaccess
+!/uploads/found-items/.htaccess
+!/uploads/messages/.htaccess
+!/uploads/items/.htaccess
+!/uploads/items/index.php
+!/uploads/identifications/.htaccess
+# ==========================================
+# SMART CAMPUS - GIT IGNORE
+# ==========================================
+
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# Credentials and cookies
+*.cookies
+login.cookies
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Private uploaded content
+uploads/profiles/*
+uploads/lost-items/*
+uploads/found-items/*
+uploads/items/*
+uploads/messages/*
+uploads/identifications/*
+uploads/evidence/*
+
+# Preserve upload protection files
+!uploads/profiles/.htaccess
+!uploads/lost-items/.htaccess
+!uploads/found-items/.htaccess
+!uploads/items/.htaccess
+!uploads/items/index.php
+!uploads/messages/.htaccess
+!uploads/identifications/.htaccess
+!uploads/evidence/.htaccess
+
+# Backups and recovery folders
+backup/
+backups/
+recovery-backup-*/
+*.bak
+*.old
+*.backup
+*.dump
+
+# Database exports and local database files
+*.sql
+*.sql.gz
+*.sqlite
+*.sqlite3
+ibdata1
+ib_logfile*
+ib_buffer_pool
+
+# Logs and temporary files
+*.log
+debug.log
+*.tmp
+*.temp
+*.cache
+
+# Operating system files
+Thumbs.db
+.DS_Store
+desktop.ini
+
+# Development environments
+.vscode/
+.idea/
+
+# Dependencies that can be installed again
+node_modules/
+
+# Generated archives
+*.zip
+*.rar
+*.7z
+
+# Temporary editor files
+*.swp
+*.swo
+*~
+
+# Local runtime files
+runtime/logs/
+runtime/cache/
+tmp/
+temp/
+
+# Keep Composer configuration
+# composer.json and composer.lock should remain included
